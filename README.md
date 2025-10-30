@@ -282,6 +282,19 @@ samtools view -b -N barcode_1_all_reads.txt -o barcode_1.bam BAM_FILE
 
 
 ## Workflow Options
+
+#### Pre-defined Boundaries (demux/prep)
+If you already know adapter/polyA boundaries, you can provide them per read to bypass boundary detection for matching reads:
+
+```bash
+warpdemux demux -i INPUT ... -m MODEL -j NCORES --boundaries_csv /path/to/boundaries.csv[.gz]
+```
+
+- CSV columns (required): `read_id`, `adapter_start`, `adapter_end`
+- CSV column (optional): `polya_end`
+- Reads present in the CSV use the supplied boundaries; other reads fall back to the configured detection method.
+
+
 #### Fingerprinting (preprocessing only)
 
 Preprocess raw signals to obtain the barcode fingerprints, without performing barcode prediction.

@@ -57,6 +57,51 @@ _TOTAL_READS_LOCK = threading.Lock()
 _TOTAL_READS = -1
 
 
+
+# Cached per-process boundaries map
+_BOUNDARIES_PATH = None
+_BOUNDARIES_MAP = None  # maps read_id -> (adapter_start, adapter_end, polya_end or None)
+
+
+def _load_boundaries_map(path: str):
+    global _BOUNDARIES_PATH, _BOUNDARIES_MAP
+    if not path:
+        return None
+    if _BOUNDARIES_PATH == path and _BOUNDARIES_MAP is not None:
+        return _BOUNDARIES_MAP
+    try:
+        df = pd.read_csv(path)
+    except Exception:
+        # try gzip engine transparently handled by pandas; this is just a fallback
+        df = pd.read_csv(path, compression='infer')
+    req = {"read_id", "adapter_start", "adapter_end"}
+    missing = req - set(df.columns)
+    if missing:
+        raise ValueError(f"boundaries_csv missing required columns: {missing}")
+    # optional polya_end
+    has_polya = "polya_end" in df.columns
+    # build dict
+    m = {}
+    for _, row in df.iterrows():
+        rid = str(row["read_id"])  # ensure string key
+        try:
+            astart = int(row["adapter_start"])
+            aend = int(row["adapter_end"])
+        except Exception:
+            continue
+        if astart < 0 or aend <= astart:
+            continue
+        pend = None
+        if has_polya:
+            try:
+                v = row["polya_end"]
+                pend = None if (v is None or (isinstance(v, float) and (v!=v))) else int(v)
+            except Exception:
+                pend = None
+        m[rid] = (astart, aend, pend)
+    _BOUNDARIES_PATH = path
+    _BOUNDARIES_MAP = m
+    return _BOUNDARIES_MAP
 def set_global_var(name, value):
     if name == "total_reads":
         with _TOTAL_READS_LOCK:
@@ -392,25 +437,55 @@ def worker_detect_and_predict_on_preloaded_signals(
     fail = []
     signals, _, full_lengths, read_ids = preloaded_minibatch
 
-    if config.sig_proc.primary_method == "llr":
-        detect_results = combined_detect_llr2(
-            batch_of_signals=signals,
-            full_signal_lens=full_lengths,
-            spc=config.sig_proc,
-        )
-    elif config.sig_proc.primary_method == "cnn":
-        detect_results = combined_detect_cnn(
-            batch_of_signals=signals,
-            full_signal_lens=full_lengths,
-            model=model_detect,
-            spc=config.sig_proc,
-        )
-    elif config.sig_proc.primary_method == "start_peak":
-        detect_results = combined_detect_start_peak(
-            batch_of_signals=signals,
-            full_signal_lens=full_lengths,
-            spc=config.sig_proc,
-        )
+    # Optional: use provided per-read boundaries where available
+    boundaries_map = None
+    try:
+        boundaries_map = _load_boundaries_map(getattr(config.input, "boundaries_csv", ""))
+    except Exception as _e:
+        logging.error(f"Failed to load boundaries_csv: {_e}")
+        boundaries_map = None
+
+    detect_results = None
+    if boundaries_map:
+        n = len(read_ids)
+        detect_results = [None] * n
+        idxs_missing = []
+        for i, rid in enumerate(read_ids):
+            rid_str = str(rid)
+            vals = boundaries_map.get(rid_str)
+            if vals is None:
+                idxs_missing.append(i)
+                continue
+            astart, aend, pend = vals
+            # Construct minimal DetectResults; other fields left None
+            dr = DetectResults(success=True, adapter_start=int(astart), adapter_end=int(aend), polya_end=(int(pend) if pend is not None else None), signal_len=int(full_lengths[i]), preloaded=int(min(full_lengths[i], signals.shape[1])))
+            detect_results[i] = dr
+
+        if idxs_missing:
+            sub_signals = signals[idxs_missing]
+            sub_full_lengths = full_lengths[idxs_missing]
+            if config.sig_proc.primary_method == "llr":
+                sub_detect = combined_detect_llr2(batch_of_signals=sub_signals, full_signal_lens=sub_full_lengths, spc=config.sig_proc)
+            elif config.sig_proc.primary_method == "cnn":
+                sub_detect = combined_detect_cnn(batch_of_signals=sub_signals, full_signal_lens=sub_full_lengths, model=model_detect, spc=config.sig_proc)
+            elif config.sig_proc.primary_method == "start_peak":
+                sub_detect = combined_detect_start_peak(batch_of_signals=sub_signals, full_signal_lens=sub_full_lengths, spc=config.sig_proc)
+            else:
+                sub_detect = []
+            for idx, dr in zip(idxs_missing, sub_detect):
+                detect_results[idx] = dr
+
+            # sanity: fill any remaining Nones with failed results
+            for i in range(n):
+                if detect_results[i] is None:
+                    detect_results[i] = DetectResults(success=False, fail_reason="no boundaries and no detection")
+    else:
+        if config.sig_proc.primary_method == "llr":
+            detect_results = combined_detect_llr2(batch_of_signals=signals, full_signal_lens=full_lengths, spc=config.sig_proc)
+        elif config.sig_proc.primary_method == "cnn":
+            detect_results = combined_detect_cnn(batch_of_signals=signals, full_signal_lens=full_lengths, model=model_detect, spc=config.sig_proc)
+        elif config.sig_proc.primary_method == "start_peak":
+            detect_results = combined_detect_start_peak(batch_of_signals=signals, full_signal_lens=full_lengths, spc=config.sig_proc)
 
     del model_detect
     assert isinstance(detect_results, list)

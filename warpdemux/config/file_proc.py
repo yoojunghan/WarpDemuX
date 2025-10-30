@@ -54,6 +54,7 @@ class InputConfig(BaseConfig):
     files: List[str] = field(default_factory=list)
     read_ids: Union[List[str], np.ndarray] = field(default_factory=list)
     continue_from: str = ""
+    boundaries_csv: str = ""
     n_reads: int = -1
 
 

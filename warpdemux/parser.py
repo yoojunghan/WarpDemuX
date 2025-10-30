@@ -126,6 +126,18 @@ io_arguments = {
     ),
 }
 
+# Extended I/O: allow supplying per-read boundaries file
+io_arguments["boundaries_csv"] = ArgumentParams(
+    name_or_flags=("--boundaries_csv",),
+    type=str,
+    default=None,
+    help=(
+        "Path to a CSV (or .csv.gz) with pre-defined boundaries per read_id. "
+        "Required columns: read_id, adapter_start, adapter_end. "
+        "Optional: polya_end. Used to bypass detection per read."
+    ),
+)
+
 config_arguments = {
     "model_name": ArgumentParams(
         name_or_flags=("--model_name", "-m"),
@@ -449,6 +461,7 @@ def parse_args(in_args: Optional[List[str]] = None) -> Config:
         files=files,
         read_ids=read_ids,
         continue_from=continue_from_dir,
+        boundaries_csv=(args.boundaries_csv or ""),
     )
 
     batch_config = BatchConfig(
