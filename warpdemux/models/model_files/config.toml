@@ -114,3 +114,10 @@ SQK = "RNA004"
 WDX_version = "0.4.7"
 spc = "rna004_130bps@v0.4.7_tRNA"
 which_barcodes = [4, 5, 7, 11]
+
+[WDX2_rna004_polyma]
+num_bcs = 2
+SQK = "RNA004"
+WDX_version = "0.4.4"
+spc = "rna004_130bps@v0.4.4"
+which_barcodes = [4, 5]
